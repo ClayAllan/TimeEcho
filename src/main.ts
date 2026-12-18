@@ -17,6 +17,11 @@ const hudLevelNum = document.getElementById('hud-level-num')!;
 const hudLevelTitle = document.getElementById('hud-level-title')!;
 const hudLevelSubtitle = document.getElementById('hud-level-subtitle')!;
 const hudHint = document.getElementById('hud-hint')!;
+const hudHintMobile = document.getElementById('hud-hint-mobile')!;
+const touchControls = document.getElementById('touch-controls')!;
+const touchJoystick = document.getElementById('touch-joystick')!;
+const touchKnob = document.getElementById('touch-knob')!;
+const touchShieldBtn = document.getElementById('touch-shield')!;
 const hudCores = document.getElementById('hud-cores')!;
 const hudEchoes = document.getElementById('hud-echoes')!;
 const hudTimeNow = document.getElementById('hud-time-now')!;
@@ -149,8 +154,49 @@ let viewW = window.innerWidth;
 let viewH = window.innerHeight;
 let nextEchoId = 1;
 
-// Input tracking
+// Input tracking (keyboard + multi-touch)
 const keys = new Set<string>();
+const hasTouchCapable = window.matchMedia('(pointer: coarse)').matches;
+let touchMode = hasTouchCapable;
+let touchIx: -1 | 0 | 1 = 0;
+let touchIy: -1 | 0 | 1 = 0;
+let touchShield = false;
+let joyPointerId: number | null = null;
+let shieldPointerId: number | null = null;
+let requireFreshTouchMove = false;
+let requireFreshTouchShield = false;
+
+function shouldShowTouchControls(): boolean {
+  return (
+    mode === 'playing' &&
+    !paused &&
+    overlayLevels.classList.contains('hidden') &&
+    (touchMode || viewW <= 780 || (viewH <= 500 && viewW > viewH))
+  );
+}
+
+function syncTouchVisibility(): void {
+  const show = shouldShowTouchControls();
+  touchControls.classList.toggle('hidden', !show);
+  touchControls.setAttribute('aria-hidden', show ? 'false' : 'true');
+}
+
+function resetTouchState(freezeIfHeld = false): void {
+  if (freezeIfHeld && (touchIx !== 0 || touchIy !== 0 || joyPointerId !== null)) {
+    requireFreshTouchMove = true;
+  }
+  if (freezeIfHeld && (touchShield || shieldPointerId !== null)) {
+    requireFreshTouchShield = true;
+  }
+  touchIx = 0;
+  touchIy = 0;
+  touchShield = false;
+  joyPointerId = null;
+  shieldPointerId = null;
+  touchJoystick.classList.remove('active');
+  touchShieldBtn.classList.remove('active');
+  touchKnob.style.transform = 'translate(0px, 0px)';
+}
 
 // ---------- Helpers ----------
 function updateAudioIcons(): void {
@@ -191,6 +237,7 @@ function setPaused(next: boolean): void {
   overlayPause.classList.toggle('hidden', !paused);
   if (paused) {
     keys.clear();
+    resetTouchState(false);
     accumulator = 0;
     const tNow = (sim.tick * FIXED_DT).toFixed(1);
     pauseSubtitle.textContent = waitingForStart
@@ -199,6 +246,7 @@ function setPaused(next: boolean): void {
   } else {
     lastFrameTime = performance.now();
   }
+  syncTouchVisibility();
   syncLiveHud();
 }
 
@@ -215,7 +263,15 @@ function readInput(): InputFrame {
   if (active('KeyD') || active('ArrowRight')) ix = (ix + 1) as -1 | 0 | 1;
   if (active('KeyW') || active('ArrowUp')) iy = (iy - 1) as -1 | 0 | 1;
   if (active('KeyS') || active('ArrowDown')) iy = (iy + 1) as -1 | 0 | 1;
-  const shield = active('Space');
+  let shield = active('Space');
+
+  if (!requireFreshTouchMove && (touchIx !== 0 || touchIy !== 0)) {
+    ix = touchIx;
+    iy = touchIy;
+  }
+  if (!requireFreshTouchShield && touchShield) {
+    shield = true;
+  }
   return { ix, iy, shield };
 }
 
@@ -243,6 +299,7 @@ function startLevel(idx: number, preserveEchoes = false): void {
   for (const code of keys) {
     if (MOVE_SHIELD_CODES.has(code)) ignoredHoldKeys.add(code);
   }
+  resetTouchState(true);
   renderer.clearEffects();
   renderer.triggerSpawnRipple(sim.player.x, sim.player.y, '#FFFFFF');
   hideBanner();
@@ -259,6 +316,7 @@ function startLevel(idx: number, preserveEchoes = false): void {
 
   syncStaticHud();
   rebuildTimelineTracks();
+  syncTouchVisibility();
   syncLiveHud();
 }
 
@@ -321,6 +379,8 @@ function syncStaticHud(): void {
   hudLevelSubtitle.textContent = lvl.subtitle;
   hudHint.textContent = lvl.hint;
   hudHint.classList.toggle('hidden', !save.showHint || !lvl.hint);
+  hudHintMobile.textContent = lvl.hint;
+  hudHintMobile.classList.toggle('hidden', !save.showHint || !lvl.hint);
   hudTimeMax.textContent = `${lvl.maxDurationSec.toFixed(1)}s`;
 
   // Echo capacity pips
@@ -442,6 +502,7 @@ function openLevelSelect(): void {
   });
   levelsProgress.textContent = `${doneCount} / ${LEVELS.length}`;
   overlayLevels.classList.remove('hidden');
+  syncTouchVisibility();
 }
 
 // ---------- Victory Handling ----------
@@ -451,6 +512,8 @@ function handleWin(): void {
   const used = echoes.length;
   const isPar = used <= lvl.parEchoes;
   mode = 'won';
+  resetTouchState(false);
+  syncTouchVisibility();
   save = recordLevelWin(save, lvl.id, used, clearTime);
   persistSave(save);
 
@@ -616,17 +679,122 @@ function frame(now: number): void {
     }
   }
 
-  const insets =
-    mode === 'title'
-      ? { top: 0, bottom: 0, left: 0, right: 0 }
-      : { top: 68, bottom: 112, left: 16, right: 16 };
+  const showControls = shouldShowTouchControls();
+  let insets = { top: 68, bottom: 112, left: 16, right: 16 };
+  if (mode === 'title') {
+    insets = { top: 0, bottom: 0, left: 0, right: 0 };
+  } else if (viewH <= 500 && viewW > viewH) {
+    // Landscape phone: virtual controls flank the board
+    insets = { top: 48, bottom: 84, left: showControls ? 116 : 12, right: showControls ? 116 : 12 };
+  } else if (viewW <= 680) {
+    // Portrait phone: board sits cleanly above virtual joystick & shield button
+    const hasHint = save.showHint && Boolean(LEVELS[levelIndex]?.hint);
+    insets = { top: hasHint ? 98 : 54, bottom: showControls ? 240 : 112, left: 6, right: 6 };
+  } else if (showControls) {
+    insets = { top: 96, bottom: 232, left: 16, right: 16 };
+  }
   renderer.render(ctx, viewW, viewH, sim, insets);
 
   requestAnimationFrame(frame);
 }
 
 // ---------- Wire Events ----------
-window.addEventListener('resize', resizeCanvas);
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  syncTouchVisibility();
+});
+
+// Detect first real touch input so hybrid devices smoothly reveal virtual controls
+window.addEventListener(
+  'touchstart',
+  () => {
+    if (!touchMode) {
+      touchMode = true;
+      syncTouchVisibility();
+    }
+    audio.unlock();
+  },
+  { passive: true },
+);
+
+// Virtual Joystick (Pointer Events for simultaneous multi-touch!)
+const JOY_MAX_RADIUS = 34;
+const JOY_DEADZONE = 9;
+
+function updateJoystickFromPointer(clientX: number, clientY: number): void {
+  const rect = touchJoystick.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const rawDx = clientX - cx;
+  const rawDy = clientY - cy;
+  const dist = Math.hypot(rawDx, rawDy);
+  const clamped = Math.min(JOY_MAX_RADIUS, dist);
+  const ang = Math.atan2(rawDy, rawDx);
+  const kx = dist > 0.5 ? Math.cos(ang) * clamped : 0;
+  const ky = dist > 0.5 ? Math.sin(ang) * clamped : 0;
+  touchKnob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
+
+  if (dist < JOY_DEADZONE) {
+    touchIx = 0;
+    touchIy = 0;
+  } else {
+    const nx = rawDx / dist;
+    const ny = rawDy / dist;
+    touchIx = Math.abs(nx) < 0.36 ? 0 : nx > 0 ? 1 : -1;
+    touchIy = Math.abs(ny) < 0.36 ? 0 : ny > 0 ? 1 : -1;
+  }
+}
+
+touchJoystick.addEventListener('pointerdown', (e) => {
+  if (joyPointerId !== null) return;
+  e.preventDefault();
+  audio.unlock();
+  requireFreshTouchMove = false;
+  joyPointerId = e.pointerId;
+  touchJoystick.setPointerCapture(e.pointerId);
+  touchJoystick.classList.add('active');
+  updateJoystickFromPointer(e.clientX, e.clientY);
+});
+
+touchJoystick.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== joyPointerId) return;
+  e.preventDefault();
+  updateJoystickFromPointer(e.clientX, e.clientY);
+});
+
+const releaseJoystick = (e: PointerEvent) => {
+  if (e.pointerId !== joyPointerId) return;
+  joyPointerId = null;
+  touchIx = 0;
+  touchIy = 0;
+  requireFreshTouchMove = false;
+  touchJoystick.classList.remove('active');
+  touchKnob.style.transform = 'translate(0px, 0px)';
+};
+touchJoystick.addEventListener('pointerup', releaseJoystick);
+touchJoystick.addEventListener('pointercancel', releaseJoystick);
+
+// Virtual Shield Button (multi-touch hold!)
+touchShieldBtn.addEventListener('pointerdown', (e) => {
+  if (shieldPointerId !== null) return;
+  e.preventDefault();
+  audio.unlock();
+  requireFreshTouchShield = false;
+  shieldPointerId = e.pointerId;
+  touchShield = true;
+  touchShieldBtn.setPointerCapture(e.pointerId);
+  touchShieldBtn.classList.add('active');
+});
+
+const releaseShield = (e: PointerEvent) => {
+  if (e.pointerId !== shieldPointerId) return;
+  shieldPointerId = null;
+  touchShield = false;
+  requireFreshTouchShield = false;
+  touchShieldBtn.classList.remove('active');
+};
+touchShieldBtn.addEventListener('pointerup', releaseShield);
+touchShieldBtn.addEventListener('pointercancel', releaseShield);
 
 window.addEventListener('keydown', (e) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
@@ -721,6 +889,7 @@ btnLevels.addEventListener('click', () => {
 
 btnLevelsClose.addEventListener('click', () => {
   overlayLevels.classList.add('hidden');
+  syncTouchVisibility();
 });
 
 btnPause.addEventListener('click', () => {
