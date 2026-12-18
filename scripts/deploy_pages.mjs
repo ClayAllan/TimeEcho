@@ -5,6 +5,20 @@ import path from 'node:path';
 
 const rootDir = process.cwd();
 const distDir = path.join(rootDir, 'dist');
+
+function copyDir(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDir(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
 const run = (cmd, cwd = rootDir) => {
   console.log(`> ${cmd}`);
   execSync(cmd, { cwd, stdio: 'inherit' });
@@ -20,7 +34,7 @@ if (!remoteUrl) {
 
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'timeecho-pages-'));
 try {
-  fs.cpSync(distDir, stage, { recursive: true });
+  copyDir(distDir, stage);
   fs.writeFileSync(path.join(stage, '.nojekyll'), '');
   run('git init -b gh-pages', stage);
   run('git add -A', stage);
