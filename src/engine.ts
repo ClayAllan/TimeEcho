@@ -28,7 +28,8 @@ const HIT_ACTOR_RADIUS = 10; // Slight grazing forgiveness for lethal lasers
 const PICKUP_RADIUS = 28;
 const RELAY_RADIUS = 32;
 const PORTAL_RADIUS = 22;
-const PORTAL_COOLDOWN_SEC = 0.65;
+const PORTAL_EXIT_RADIUS = 30;
+const PORTAL_COOLDOWN_SEC = 0.2;
 const EXIT_RADIUS = 24;
 const LATCH_REARM_SEC = 0.45;
 const DIVERGENCE_DIST_PX = 32;
@@ -246,6 +247,7 @@ export function createSimState(level: LevelDef, echoRecords: EchoRecord[] = []):
     prevShield: {},
     relayCooldown: 0,
     portalCooldowns: {},
+    portalLockIds: {},
     lastEchoPositions: echoRecords.map((r) => r.recordedPositions),
     exitPulse: 0,
   };
@@ -677,16 +679,32 @@ export function stepSim(state: SimState, rawPlayerInput: InputFrame): void {
   state.exitPulse += FIXED_DT;
   if (state.relayCooldown > 0) state.relayCooldown -= FIXED_DT;
 
-  // 2b. Chronal Portals (deterministic warp between matching pairs)
+  // 2b. Chronal Portals (latch-on-exit hysteresis prevents accidental ping-pong back!)
   const allActors: ActorState[] = [...state.echoes, state.player];
   const portalList = state.level.portals ?? [];
   if (portalList.length >= 2) {
     for (const actor of allActors) {
       const cd = Math.max(0, (state.portalCooldowns[actor.id] ?? 0) - FIXED_DT);
       state.portalCooldowns[actor.id] = cd;
+
+      // Clear destination portal lock only after actor walks cleanly off the pad
+      const lockedId = state.portalLockIds[actor.id] ?? null;
+      if (lockedId) {
+        const lockedDef = portalList.find((q) => q.id === lockedId);
+        if (!lockedDef) {
+          state.portalLockIds[actor.id] = null;
+        } else {
+          const lc = tileCenter(lockedDef.gx, lockedDef.gy);
+          if (Math.hypot(actor.x - lc.x, actor.y - lc.y) > PORTAL_EXIT_RADIUS) {
+            state.portalLockIds[actor.id] = null;
+          }
+        }
+      }
+
       if (!actor.alive || actor.shieldActive || cd > 0) continue;
 
       for (const p of portalList) {
+        if (state.portalLockIds[actor.id] === p.id) continue;
         if (p.channel && !state.channels[p.channel]) continue;
         const src = tileCenter(p.gx, p.gy);
         if (Math.hypot(actor.x - src.x, actor.y - src.y) <= PORTAL_RADIUS) {
@@ -699,6 +717,7 @@ export function stepSim(state: SimState, rawPlayerInput: InputFrame): void {
           actor.y = dest.y;
           actor.trail.push({ x: dest.x, y: dest.y });
           state.portalCooldowns[actor.id] = PORTAL_COOLDOWN_SEC;
+          state.portalLockIds[actor.id] = destDef.id;
           if (!actor.isEcho) {
             state.currentPositions[state.currentPositions.length - 1] = { x: dest.x, y: dest.y };
             state.currentMarkers.push({ kind: 'portal', tick: state.tick });

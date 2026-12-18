@@ -636,4 +636,18 @@ verifyLevel('l18-infinity-loop', (lvl) => {
   console.log('PASS test: L13 portal-relay anti-cheese verified (seal door blocked backwards entry)');
 }
 
+// Portal hysteresis test: standing still on exit portal for 3.0s must NOT bounce back; stepping off & back re-warps!
+{
+  const l11 = LEVELS.find((l) => l.id === 'l11-warp-step')!;
+  const s = createSimState(l11);
+  warpVia(s, 4, 3, () => s.player.x > 6 * TILE_SIZE);
+  waitSec(s, 3.0);
+  assert(s.player.x > 6 * TILE_SIZE, 'Portal hysteresis: standing on destination portal must NOT bounce back');
+  assert(s.portalLockIds['player'] === 'pb2', 'Portal hysteresis: exit lock should remain active while standing on pad');
+  assert(moveToTile(s, 8, 3), 'Portal hysteresis: step off destination portal');
+  assert(s.portalLockIds['player'] === null, 'Portal hysteresis: stepping off must re-arm portal');
+  warpVia(s, 7, 3, () => s.player.x < 5 * TILE_SIZE);
+  console.log('PASS test: Portal exit-latch hysteresis verified (no accidental bounce-back)');
+}
+
 console.log('\nALL 18 LEVELS & MECHANIC INVARIANTS VERIFIED!');

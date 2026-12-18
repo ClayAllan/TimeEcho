@@ -622,14 +622,15 @@ export class ChronalRenderer {
       const c = tileCenter(p.gx, p.gy);
       const col = palette[p.pair] ?? '#38BDF8';
       const active = !p.channel || state.channels[p.channel];
+      const disarmedForPlayer = state.portalLockIds['player'] === p.id;
 
       ctx.save();
       ctx.translate(c.x, c.y);
 
       if (active) {
         const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 30);
-        g.addColorStop(0, `${col}55`);
-        g.addColorStop(0.6, `${col}1E`);
+        g.addColorStop(0, `${col}${disarmedForPlayer ? '28' : '55'}`);
+        g.addColorStop(0.6, `${col}${disarmedForPlayer ? '0C' : '1E'}`);
         g.addColorStop(1, `${col}00`);
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -637,23 +638,24 @@ export class ChronalRenderer {
         ctx.fill();
       }
 
-      ctx.rotate(this.time * (active ? (p.pair === 'orange' ? -2.3 : 2.3) : 0.3));
-      ctx.strokeStyle = active ? col : `${col}44`;
-      ctx.lineWidth = active ? 2.6 : 1.6;
-      ctx.setLineDash([11, 6]);
+      const spinSpeed = !active ? 0.3 : disarmedForPlayer ? 0.55 : 2.3;
+      ctx.rotate(this.time * (p.pair === 'orange' ? -spinSpeed : spinSpeed));
+      ctx.strokeStyle = active ? (disarmedForPlayer ? `${col}88` : col) : `${col}44`;
+      ctx.lineWidth = active ? (disarmedForPlayer ? 1.9 : 2.6) : 1.6;
+      ctx.setLineDash(disarmedForPlayer ? [6, 8] : [11, 6]);
       ctx.beginPath();
       ctx.arc(0, 0, 21, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.rotate(-this.time * (active ? 4.1 : 0.5));
+      ctx.rotate(-this.time * (active ? (disarmedForPlayer ? 0.9 : 4.1) : 0.5));
       ctx.setLineDash([]);
-      ctx.strokeStyle = active ? '#FFFFFF' : `${col}33`;
+      ctx.strokeStyle = active ? (disarmedForPlayer ? 'rgba(255,255,255,0.45)' : '#FFFFFF') : `${col}33`;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(0, 0, 12, 0, Math.PI * 1.35);
       ctx.stroke();
 
-      ctx.fillStyle = active ? `${col}88` : `${col}18`;
+      ctx.fillStyle = active ? `${col}${disarmedForPlayer ? '38' : '88'}` : `${col}18`;
       ctx.beginPath();
       ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
       ctx.fill();

@@ -270,6 +270,7 @@ export interface SimState {
   prevShield: Record<string, boolean>;
   relayCooldown: number;
   portalCooldowns: Record<string, number>;
+  portalLockIds: Record<string, string | null>;
   lastEchoPositions: Vec2[][]; // Full trails for drawing subtle future previews
   exitPulse: number;
 }
